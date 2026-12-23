@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% block title %}Harvest planner · Farmer Crop Assistant{% endblock %}
+{% block content %}
+{% macro l(en,kn,hi) %}{{ {'en':en,'kn':kn,'hi':hi}[current_lang] }}{% endmacro %}
+<section class="hero"><span class="eyebrow">KARNATAKA &nbsp; / &nbsp; {{user.location}}</span>
+<h1>{{l('Harvest planner','ಸುಗ್ಗಿ ಯೋಜನೆ','फसल योजना')}}</h1>
+<p>{{l('Compare two sowing dates and find your break-even price.','ಎರಡು ಬಿತ್ತನೆ ದಿನಾಂಕ ಮತ್ತು ವೆಚ್ಚ ಸರಿದೂಗುವ ಬೆಲೆ ಹೋಲಿಸಿ.','बुवाई की दो तारीखों और लागत वसूली मूल्य की तुलना करें।')}}</p></section>
+<div id="origin"></div>
+<form class="panel" id="farm">
+<div class="row"><h2>{{l('Your field','ನಿಮ್ಮ ಹೊಲ','आपका खेत')}}</h2><button type="button" id="save">{{l('Print / Save PDF','PDF ಉಳಿಸಿ','PDF सहेजें')}}</button></div>
+<div class="fields">
+<label>{{tr('main_crop')}}<select name="crop">{% for k in profiles %}<option value="{{k}}" {% if k==user.crop %}selected{% endif %}>{{crop_label(k)}}</option>{% endfor %}</select></label>
+<label>{{l('Sowing date','ಬಿತ್ತನೆ ದಿನ','बुवाई की तारीख')}}<input type="date" name="sow" min="{{today}}" value="{{today}}" required></label>
+<label>{{l('Earliest harvest · days','ಕನಿಷ್ಠ ದಿನಗಳು','न्यूनतम दिन')}}<input type="number" name="a" min="1" max="730" required></label>
+<label>{{l('Latest harvest · days','ಗರಿಷ್ಠ ದಿನಗಳು','अधिकतम दिन')}}<input type="number" name="b" min="1" max="730" required></label>
+<label style="grid-column:1/-1">{{l('Market · district / mandi / variety / grade','ಮಾರುಕಟ್ಟೆ · ಜಿಲ್ಲೆ / ಮಂಡಿ / ತಳಿ / ದರ್ಜೆ','बाज़ार · जिला / मंडी / किस्म / ग्रेड')}}<select name="key">{% for key,name in demo_markets.items() %}<option value="{{key}}">Demo · {{name}}</option>{% endfor %}{% for item in markets %}<option value="{{item}}">{{item}}</option>{% endfor %}</select></label>
+</div>
+<p class="fine" id="duration"></p>
+<details open><summary>{{l('Yield, costs and growing conditions','ಇಳುವರಿ, ವೆಚ್ಚ ಮತ್ತು ಪರಿಸ್ಥಿತಿ','उपज, लागत और परिस्थितियाँ')}}</summary>
+<div class="fields">
+{% for key,label,val,lo,hi in [
+('area',l('Area · acres','ವಿಸ್ತೀರ್ಣ · ಎಕರೆ','क्षेत्र · एकड़'),user.area,0.01,100000),
+('qty',l('Yield · q/acre','ಇಳುವರಿ · ಕ್ವಿ/ಎಕರೆ','उपज · क्विंटल/एकड़'),20,0.01,5000),
+('loss',l('Loss · %','ನಷ್ಟ · %','नुकसान · %'),0,0,99),
+('cost',l('Total farm cost · ₹','ಒಟ್ಟು ವೆಚ್ಚ · ₹','कुल खेती लागत · ₹'),35000,0,1e10),
+('freight',l('Transport · ₹ total','ಸಾರಿಗೆ · ₹','परिवहन · ₹'),1000,0,1e9),
+('ph',tr('soil_ph'),session.get('last_soil',{}).get('values',{}).get('ph',''),0,14),
+('rain',l('Season rain · mm','ಋತು ಮಳೆ · ಮಿಮೀ','मौसमी वर्षा · मिमी'),'',0,20000),
+('manual',l('Test price · ₹/q','ಪರೀಕ್ಷಾ ಬೆಲೆ · ₹','परीक्षण मूल्य · ₹'),'',1,1e7)] %}
+<label>{{label}}<input type="number" name="{{key}}" min="{{lo}}" max="{{hi}}" step="any" value="{{val}}" {% if key not in ['ph','rain','manual'] %}required{% endif %}></label>{% endfor %}
+</div>
+<p class="fine">1 q = 100 kg. Enter your own values. Test price overrides both price estimates for a stress test. Farm cost excludes transport.</p>
+{% if last %}<button type="button" id="use">{{last.form.crop}} · Use last yield prediction (calibration model)</button>{% else %}<a class="textlink" href="/yield-predictor">Estimate yield from soil and climate →</a>{% endif %}
+</details>
+<button class="btn primary" type="submit">{{l('Calculate harvest','ಲೆಕ್ಕ ಹಾಕಿ','गणना करें')}} →</button></form>
+<p id="msg" role="status"></p>
+<div id="output" hidden>
+<div class="pair" id="plans"></div>
+<section class="panel tools" aria-labelledby="ranking-title">
+    <div class="row">
+        <h2 id="ranking-title">{{ l('Market ranking','ಮಾರುಕಟ್ಟೆ ಹೋಲಿಕೆ','मंडी तुलना') }}</h2>
+        <button id="exportOffers" type="button">Download CSV</button>
+    </div>
+
+    <div class="scroll">
+        <table id="board" aria-labelledby="ranking-title"></table>
+    </div>
+
+    {# These hooks keep the existing planner.js calculations and CSV export working. #}
+    <div hidden inert style="display:none">
+        <p id="basis"></p>
+        <input type="hidden" id="target" value="">
+        <input type="hidden" id="profit" value="">
+        <p id="needed"></p>
+        <div id="winner"></div>
+        <div id="rates"></div>
+    </div>
+</section>
+<section class="panel tools"><h2>{{l('Profit under different conditions','ಲಾಭದ ಅಂದಾಜು','लाभ का अनुमान')}}</h2>
+<p class="fine" id="stressInfo"></p><div class="scroll"><table id="stress"></table></div></section>
+<section class="panel"><div class="row"><h2>{{l('Mandi price trend','ಮಂಡಿ ಬೆಲೆ ಪ್ರವೃತ್ತಿ','मंडी मूल्य रुझान')}}</h2><select id="range">{% for n in [7,30,90] %}<option value="{{n}}" {% if n==30 %}selected{% endif %}>{{n}} {{l('days','ದಿನಗಳು','दिन')}}</option>{% endfor %}</select></div>
+<p id="rate"></p><div id="chart"></div><div class="row fine" id="dates"></div>
+<p class="fine">Modal price in ₹/quintal. Gaps indicate missing dates. Compare freight-adjusted offers by switching markets and updating transport.</p></section>
+<section class="panel"><h2>Compare transport costs</h2><label>Second market<select id="other"></select></label><label>Second trip · total ₹<input id="truck" type="number" min="0" value="1600"></label><p id="choices"></p><small>Latest modal prices less transport only. Check dates, varieties and grades before comparing.</small></section>
+<section class="panel"><h2>{{l('Risk analysis','ಅಪಾಯ ವಿಶ್ಲೇಷಣೆ','जोखिम विश्लेषण')}}</h2><div id="risks"></div><p id="weather" class="fine"></p></section>
+<p class="fine">Seasonal estimate = recent median × historical seasonal change. The range uses the largest absolute backtest error. MAE is the mean absolute error in ₹/q. This is a planning exercise, not a guaranteed sale price or a planting recommendation. Check local conditions and prices before committing funds.</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<style>
+    /* The target column is empty without a target price. */
+    #board tr > :nth-child(5) { display: none; }
+</style>
+<script>const cfg={{dict(today=today,profiles=profiles,last=last,uid=user.id,lang=current_lang)|tojson}};</script>
+<script src="/static/js/planner.js"></script>
+{% endblock %}
